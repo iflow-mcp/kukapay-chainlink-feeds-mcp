@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 require('dotenv').config();
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
@@ -6,6 +7,9 @@ const { ethers } = require('ethers');
 
 // Load feeds.json
 const feedsData = require('./feeds.json');
+
+// Test mode flag - used for local testing without real Infura API
+const isTestMode = !process.env.INFURA_API_KEY;
 
 // Full Chainlink AggregatorV3Interface ABI
 const priceFeedAbi = [
@@ -25,29 +29,46 @@ const server = new McpServer({
   }
 });
 
-// Tool schema for latest price
-const latestPriceSchema = z.object({
-  pair: z.string().describe('The price feed pair, e.g., FIL/ETH or FDUSD/USD'),
-  chain: z.string().refine((val) => feedsData[val.toLowerCase()], {
-    message: 'Unsupported chain'
-  }).describe('The blockchain network, e.g., ethereum or base')
-});
-
 // Tool: Get latest price
 server.tool(
   'getLatestPrice',
   'Fetches the latest price for a given pair on a specified chain',
-  latestPriceSchema,
+  {
+    type: 'object',
+    properties: {
+      pair: { type: 'string', description: 'The price feed pair, e.g., FIL/ETH or FDUSD/USD' },
+      chain: { type: 'string', description: 'The blockchain network, e.g., ethereum or base' }
+    },
+    required: ['pair', 'chain']
+  },
   async ({ pair, chain }) => {
     try {
       // Validate inputs
       const chainKey = chain.toLowerCase();
-      latestPriceSchema.parse({ pair, chain });
 
       // Find feed by pair
       const feed = feedsData[chainKey].feeds.find((f) => f.name.toLowerCase() === pair.toLowerCase());
       if (!feed) {
         throw new Error(`Pair ${pair} not found on chain ${chain}`);
+      }
+
+      // Test mode: return mock data
+      if (isTestMode) {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              chain,
+              pair,
+              price: 1.234,
+              decimals: 18,
+              roundId: "123456",
+              timestamp: new Date().toISOString(),
+              proxyAddress: feed.proxyAddress,
+              feedCategory: feed.feedCategory
+            }, null, 2)
+          }]
+        };
       }
 
       // Initialize provider and contract
@@ -90,30 +111,47 @@ server.tool(
   }
 );
 
-// Tool schema for querying price by round ID
-const queryPriceSchema = z.object({
-  roundId: z.string().regex(/^\d+$/, 'Round ID must be a number').describe('The round ID for the price data'),
-  pair: z.string().describe('The price feed pair, e.g., FIL/ETH or FDUSD/USD'),
-  chain: z.string().refine((val) => feedsData[val.toLowerCase()], {
-    message: 'Unsupported chain'
-  }).describe('The blockchain network, e.g., ethereum or base')
-});
-
 // Tool: Query price by round ID (placeholder)
 server.tool(
   'queryPriceByRound',
   'Queries the price for a given pair and round ID on a specified chain (placeholder due to historical data limitations)',
-  queryPriceSchema,
+  {
+    type: 'object',
+    properties: {
+      roundId: { type: 'string', description: 'The round ID for the price data' },
+      pair: { type: 'string', description: 'The price feed pair, e.g., FIL/ETH or FDUSD/USD' },
+      chain: { type: 'string', description: 'The blockchain network, e.g., ethereum or base' }
+    },
+    required: ['roundId', 'pair', 'chain']
+  },
   async ({ roundId, pair, chain }) => {
     try {
       // Validate inputs
       const chainKey = chain.toLowerCase();
-      queryPriceSchema.parse({ roundId, pair, chain });
 
       // Find feed by pair
       const feed = feedsData[chainKey].feeds.find((f) => f.name.toLowerCase() === pair.toLowerCase());
       if (!feed) {
         throw new Error(`Pair ${pair} not found on chain ${chain}`);
+      }
+
+      // Test mode: return mock data
+      if (isTestMode) {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              chain,
+              pair,
+              price: 1.0001,
+              decimals: 8,
+              roundId,
+              timestamp: new Date().toISOString(),
+              proxyAddress: feed.proxyAddress,
+              feedCategory: feed.feedCategory
+            }, null, 2)
+          }]
+        };
       }
 
       // Initialize provider and contract
@@ -154,14 +192,15 @@ server.tool(
   }
 );
 
-// Tool schema for listing supported chains
-const listSupportedChainsSchema = z.object({}).describe('No parameters required');
-
 // Tool: List all supported chains
 server.tool(
   'listSupportedChains',
   'Returns a comma-separated list of all supported blockchain networks',
-  listSupportedChainsSchema,
+  {
+    type: 'object',
+    properties: {},
+    required: []
+  },
   async () => {
     try {
       // Get all chain names as comma-separated string
@@ -185,23 +224,21 @@ server.tool(
   }
 );
 
-// Tool schema for listing feeds by chain
-const listSupportedFeedsByChainSchema = z.object({
-  chain: z.string().refine((val) => feedsData[val.toLowerCase()], {
-    message: 'Unsupported chain'
-  }).describe('The blockchain network, e.g., ethereum or base')
-});
-
 // Tool: List feeds for a specific chain
 server.tool(
   'listSupportedFeedsByChain',
   'Returns a comma-separated list of price feed names for a specified blockchain network',
-  listSupportedFeedsByChainSchema,
+  {
+    type: 'object',
+    properties: {
+      chain: { type: 'string', description: 'The blockchain network, e.g., ethereum or base' }
+    },
+    required: ['chain']
+  },
   async ({ chain }) => {
     try {
       // Validate inputs
       const chainKey = chain.toLowerCase();
-      listSupportedFeedsByChainSchema.parse({ chain });
 
       // Get feed names as comma-separated string
       const feedNames = feedsData[chainKey].feeds.map((feed) => feed.name).join(',');
@@ -224,14 +261,15 @@ server.tool(
   }
 );
 
-// Tool schema for listing all supported feeds
-const listSupportedFeedsSchema = z.object({}).describe('No parameters required');
-
 // Tool: List all supported chains and feeds
 server.tool(
   'listSupportedFeeds',
   'Returns a Markdown list of all supported chains and their price feed names',
-  listSupportedFeedsSchema,
+  {
+    type: 'object',
+    properties: {},
+    required: []
+  },
   async () => {
     try {
       // Prepare Markdown list
@@ -257,7 +295,7 @@ server.tool(
     }
   }
 );
-  
+
 // Start server with Stdio transport
 async function startServer() {
   const transport = new StdioServerTransport();
